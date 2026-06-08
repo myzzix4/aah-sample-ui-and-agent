@@ -1,0 +1,74 @@
+# AAH Deployment Manifest — UI + Custom Agent (sample #1)
+#
+# 2 services:
+#   - ui    : Flask + 정적 HTML/JS (App Runner, x86_64)
+#   - agent : AgentCore Runtime (ARM64) — ReAct + Bedrock KB + Databricks KB
+#
+# 배포 순서: agent 먼저 (ARN 생성) → ui (AGENT_RUNTIME_ARN env 주입).
+# AAH 의 service_topo_order() 가 자동 정렬.
+
+apiVersion: aah.dev/v1
+kind: AgentDeployment
+
+metadata:
+  name: aah-sample-ui-and-agent
+  display_name: UI + Custom Agent (직접 개발)
+  description: |
+    Flask 기반 채팅 UI + 직접 개발한 LangGraph-free AgentCore Runtime. SSE 토큰
+    스트리밍 + tool_use 시각화. KB 도구 2종 (Bedrock + Databricks).
+  domain: general
+  tags: [ui, agent, custom, sample]
+
+services:
+  - id: ui
+    kind: web_service
+    target: app_runner
+    dockerfile: ./services/ui/Dockerfile
+    port: 8000
+    health_path: /healthz
+    # agent 가 먼저 배포되면 그 ARN 을 자동 주입
+    env_from_services:
+      AGENT_RUNTIME_ARN: agent.runtime_arn
+    requirements:
+      cpu: "0.25 vCPU"
+      memory: "0.5 GB"
+      min_instances: 1
+      max_instances: 4
+
+  - id: agent
+    kind: agent_runtime
+    target: agentcore_runtime
+    dockerfile: ./services/agent/Dockerfile
+    protocol: HTTP
+    port: 8080
+    health_path: /ping
+    invoke_path: /invocations
+    network_mode: PUBLIC
+
+resources:
+  - id: conversation_memory
+    kind: agentcore_memory
+    description: 대화 컨텍스트 보존 (USER + ASSISTANT 이벤트 저장)
+    required: true
+    consumed_by: [agent]
+    env:
+      memory_id: AGENTCORE_MEMORY_ID
+
+env_by_service:
+  ui:
+    - { name: UI_TITLE,       default: "AAH RAG Chat (Sample #1)" }
+    - { name: LOG_LEVEL,      default: "INFO" }
+  agent:
+    - { name: LLM_MODEL_ID,          default: "anthropic.claude-sonnet-4-6" }
+    - { name: BEDROCK_KB_ID,         default: "" }
+    - { name: BEDROCK_KB_REGION,     default: "us-east-1" }
+    - { name: DBX_HOST,              default: "" }
+    - { name: DBX_TOKEN,             default: "" }
+    - { name: DBX_INDEX_NAME,        default: "" }
+    - { name: DBX_EMBED_ENDPOINT,    default: "" }
+    - { name: DBX_SSL_VERIFY,        default: "true" }
+    - { name: LOG_LEVEL,             default: "INFO" }
+
+bedrock_models:
+  - anthropic.claude-sonnet-4-6
+  - anthropic.claude-haiku-4-5
